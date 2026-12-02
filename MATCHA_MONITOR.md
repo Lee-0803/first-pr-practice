@@ -59,12 +59,12 @@ python3 matcha_monitor.py --once --dry-run --keyword Wako
 確認輸出每個規格都顯示 ✅ 有貨 / ❌ 缺貨（而不是 ❔ 未知）後，拿掉 `--once --dry-run` 讓它常駐執行：
 
 ```bash
-python3 matcha_monitor.py --interval 600 --keyword Wako --keyword Kinrin --keyword Unkaku
+python3 matcha_monitor.py --interval 300 --keyword Wako --keyword Kinrin --keyword Unkaku
 ```
 
 | 參數 | 說明 |
 | --- | --- |
-| `--interval 600` | 每幾秒檢查一次（預設 600 = 10 分鐘，最低 120） |
+| `--interval 300` | 每幾秒檢查一次（預設 300 = 5 分鐘，最低 120） |
 | `--keyword Wako` | 只監控名稱包含此字的商品，可重複；不給就監控全部（約 53 項，較慢） |
 | `--delay 3` | 每個商品頁之間間隔幾秒，避免對網站造成負擔 |
 | `--once` | 只檢查一次就結束（搭配排程器使用） |
@@ -79,7 +79,7 @@ python3 matcha_monitor.py --interval 600 --keyword Wako --keyword Kinrin --keywo
 2. 執行時加上 `--broadcast`：
 
 ```bash
-python3 matcha_monitor.py --interval 600 --broadcast --keyword Unkaku --keyword Wako
+python3 matcha_monitor.py --interval 300 --broadcast --keyword Unkaku --keyword Wako
 ```
 
 - 群發模式不需要設定 `LINE_TO`。若有設定，「Cookie 失效」的提醒只會傳給你本人，不會發給朋友。

@@ -19,7 +19,7 @@ Environment variables:
 Examples:
     python matcha_monitor.py --once --dry-run                 # check once, print only
     python matcha_monitor.py --keyword Wako --keyword Kinrin  # only watch these
-    python matcha_monitor.py --interval 600                   # check every 10 minutes
+    python matcha_monitor.py --interval 300                   # check every 5 minutes
 """
 
 from __future__ import annotations
@@ -360,7 +360,7 @@ def check_once(args, token: str | None, to: str | None, cookie: str | None,
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Marukyu Koyamaen matcha stock monitor")
     ap.add_argument("--url", default=DEFAULT_URL, help="catalog page to watch")
-    ap.add_argument("--interval", type=int, default=600, help="seconds between checks (default 600)")
+    ap.add_argument("--interval", type=int, default=300, help="seconds between checks (default 300)")
     ap.add_argument("--delay", type=float, default=3.0, help="seconds between product pages (default 3)")
     ap.add_argument("--once", action="store_true", help="check once and exit")
     ap.add_argument("--keyword", action="append", default=[],
