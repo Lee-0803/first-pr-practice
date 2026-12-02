@@ -55,6 +55,36 @@ MEMBER_PRODUCT_HTML = (
 )
 
 
+# Trimmed copy of the real logged-in product page (Unkaku, Dec 2026): 40g in stock, rest sold out.
+def real_row(vid, sku, size, in_stock):
+    if in_stock:
+        block = ('<p class="stock in-stock">In stock</p><div class="quantity quantity-select-wrap">'
+                 '<select name="quantity[size]" class="qty quantity-select"><option value="1">1</option>'
+                 '</select></div> <button type="submit" class="single_add_to_cart_button button">Add to cart</button>')
+    else:
+        block = ('<p class="stock out-of-stock">Out of stock</p> <button type="submit" '
+                 'class="single_add_to_cart_button button" disabled="">Add to cart</button>')
+    return (f'<div class="product-form-row woocommerce-variation woocommerce-variation-{vid}" '
+            f'data-variation_id="{vid}"><div class="product-form-info-block"><div class="product-attributes">'
+            f'<dl class="pa pa-sku"><dt>SKU</dt><dd>{sku}</dd></dl><dl class="pa pa-size"><dt>Size</dt>'
+            f'<dd>{size}</dd></dl></div><div class="price">{PRICE}</div></div>'
+            '<div class="product-form-input-block woocommerce-variation-add-to-cart variations_button">'
+            f'{block}</div></div>')
+
+
+REAL_MEMBER_HTML = (
+    '<div class="woocommerce-info">Some Matcha products maybe temporarily marked as sold out.</div>'
+    '<form class="variations_form cart" method="post" data-product_id="352" data-product_title="Unkaku">'
+    '<div class="product-form-rows">'
+    + real_row(16920, "1141020C1", "20g can", False)
+    + real_row(16921, "1141040C1", "40g can", True)
+    + real_row(16922, "1141100C1", "100g can", False)
+    + real_row(16923, "1141100C6", "100g bag", False)
+    + '</div> <input type="hidden" class="quantity" name="quantity" value="0">'
+    '<input type="hidden" class="add-to-cart" name="add-to-cart" value="352"></form>' + TAIL
+)
+
+
 class CatalogTests(unittest.TestCase):
     def test_parses_product_cards(self):
         products = mm.parse_catalog(CATALOG_HTML)
@@ -89,6 +119,21 @@ class ProductPageTests(unittest.TestCase):
             ("1141040C1", "40g can", mm.IN_STOCK),
             ("1141100C1", "100g can", mm.UNKNOWN),  # page text after the rows is ignored
         ])
+
+    def test_real_member_page(self):
+        vs = mm.parse_product_page(REAL_MEMBER_HTML, self.product)
+        self.assertEqual([(v.size, v.status) for v in vs], [
+            ("20g can", mm.OUT_OF_STOCK),
+            ("40g can", mm.IN_STOCK),
+            ("100g can", mm.OUT_OF_STOCK),
+            ("100g bag", mm.OUT_OF_STOCK),
+        ])
+
+    def test_hidden_form_fields_do_not_mark_last_row_in_stock(self):
+        html = ('<form class="variations_form cart">' + row(1, "A", "20g")
+                + '<input type="hidden" name="quantity" value="0">'
+                '<input type="hidden" class="add-to-cart" name="add-to-cart" value="352"></form>')
+        self.assertEqual(mm.parse_product_page(html, self.product)[0].status, mm.UNKNOWN)
 
     def test_disabled_button_is_out_of_stock(self):
         self.assertEqual(mm.detect_stock('<button class="x" disabled>Add</button>'), mm.OUT_OF_STOCK)

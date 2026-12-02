@@ -170,7 +170,9 @@ def parse_catalog(html: str, base_url: str = DEFAULT_URL) -> list[Product]:
 # --------------------------------------------------------------------------
 
 _ROW_START = re.compile(r'<div class="product-form-row[^"]*"[^>]*data-variation_id="(\d+)"')
-_ROW_END = re.compile(r'<label class="woocs_auto_switcher|<div class="product-labelings')
+_ROW_END = re.compile(r'</form>|<input type="hidden"|<label class="woocs_auto_switcher|<div class="product-labelings')
+# Logged-in markup (confirmed Dec 2026): <p class="stock in-stock"> / <p class="stock out-of-stock">
+_STOCK_CLASS = re.compile(r'class="stock (in-stock|out-of-stock|available-on-backorder)"')
 _SKU = re.compile(r'pa-sku"><dt>[^<]*</dt><dd>([^<]+)</dd>')
 _SIZE = re.compile(r'pa-size"><dt>[^<]*</dt><dd>([^<]+)</dd>')
 _PRICE_SPAN = re.compile(r'<span class="woocs_price_code.*?</span></span>', re.S)
@@ -178,6 +180,9 @@ _PRICE_SPAN = re.compile(r'<span class="woocs_price_code.*?</span></span>', re.S
 
 def detect_stock(fragment: str) -> str:
     """Classify an HTML fragment of one size row."""
+    explicit = _STOCK_CLASS.search(fragment)
+    if explicit:
+        return IN_STOCK if explicit.group(1) == "in-stock" else OUT_OF_STOCK
     text = _PRICE_SPAN.sub("", fragment).lower()
     if any(m in text for m in OUT_OF_STOCK_MARKERS):
         return OUT_OF_STOCK
