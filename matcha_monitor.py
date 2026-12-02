@@ -12,7 +12,8 @@ Only the Python standard library is used.
 
 Environment variables:
     LINE_CHANNEL_ACCESS_TOKEN  Messaging API channel access token (long-lived)
-    LINE_TO                    Your LINE user ID (Uxxxxxxxx...) or a group ID
+    LINE_TO                    Your LINE user ID (Uxxxxxxxx...). Not needed with
+                               --broadcast (sends to every friend of the account)
     MARUKYU_COOKIE             "Cookie" header copied from your logged-in browser
 
 Examples:
@@ -41,6 +42,7 @@ from urllib.parse import urljoin
 
 DEFAULT_URL = "https://www.marukyu-koyamaen.co.jp/english/shop/products/catalog/matcha"
 LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push"
+LINE_BROADCAST_URL = "https://api.line.me/v2/bot/message/broadcast"
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -292,10 +294,14 @@ def build_message(restocked: list[Variation]) -> str:
     return "\n".join(lines)[:4900]  # LINE text message limit is 5000 chars
 
 
-def send_line_push(token: str, to: str, text: str, timeout: int = 15) -> None:
-    payload = json.dumps({"to": to, "messages": [{"type": "text", "text": text}]}).encode()
+def send_line_push(token: str, to: str | None, text: str, timeout: int = 15) -> None:
+    """Push to one user, or broadcast to every friend of the account when to is None."""
+    body: dict = {"messages": [{"type": "text", "text": text}]}
+    if to:
+        body["to"] = to
+    payload = json.dumps(body).encode()
     req = urllib.request.Request(
-        LINE_PUSH_URL,
+        LINE_PUSH_URL if to else LINE_BROADCAST_URL,
         data=payload,
         method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
@@ -341,11 +347,12 @@ def check_once(args, token: str | None, to: str | None, cookie: str | None,
     restocked = find_restocked(variations, previous, notify_first_run=not args.quiet_first_run)
     if restocked:
         message = build_message(restocked)
-        if args.dry_run or not (token and to):
+        if args.dry_run or not (token and (to or args.broadcast)):
             log("Would notify:\n" + message)
         else:
-            send_line_push(token, to, message)
-            log(f"LINE notification sent for {len(restocked)} item(s)")
+            send_line_push(token, None if args.broadcast else to, message)
+            target = "all friends" if args.broadcast else "you"
+            log(f"LINE notification sent to {target} for {len(restocked)} item(s)")
     save_state(state_path, variations, previous)
     return variations
 
@@ -360,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="only watch products whose name contains this (repeatable)")
     ap.add_argument("--state", default="matcha_state.json", help="file that remembers last stock status")
     ap.add_argument("--dry-run", action="store_true", help="print instead of sending LINE messages")
+    ap.add_argument("--broadcast", action="store_true",
+                    help="send restock alerts to every friend of the LINE official account")
     ap.add_argument("--quiet-first-run", action="store_true",
                     help="don't notify for items already in stock on the first run")
     args = ap.parse_args(argv)
@@ -367,8 +376,10 @@ def main(argv: list[str] | None = None) -> int:
     token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
     to = os.environ.get("LINE_TO")
     cookie = os.environ.get("MARUKYU_COOKIE")
-    if not args.dry_run and not (token and to):
+    if not args.dry_run and not (token and (to or args.broadcast)):
         log("LINE_CHANNEL_ACCESS_TOKEN / LINE_TO not set -> running in dry-run mode")
+    if args.broadcast:
+        log("Broadcast mode: alerts go to every friend (each friend counts toward the monthly quota)")
     if not cookie:
         log("MARUKYU_COOKIE not set -> stock is hidden for guests, checks will fail")
     if args.interval < 120:
@@ -381,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
             check_once(args, token, to, cookie)
         except LoginRequiredError as exc:
             log(f"WARNING: {exc}")
+            # Only the owner (LINE_TO) is told about an expired login, never all friends.
             if not login_warned and token and to and not args.dry_run:
                 send_line_push(token, to, "⚠️ 抹茶監控：丸久小山園登入已失效，請更新 MARUKYU_COOKIE")
                 login_warned = True

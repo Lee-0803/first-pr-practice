@@ -69,8 +69,23 @@ python3 matcha_monitor.py --interval 600 --keyword Wako --keyword Kinrin --keywo
 | `--delay 3` | 每個商品頁之間間隔幾秒，避免對網站造成負擔 |
 | `--once` | 只檢查一次就結束（搭配排程器使用） |
 | `--dry-run` | 不發 LINE，只印出會發的內容 |
+| `--broadcast` | 群發給**所有加入官方帳號的好友**（不需要 `LINE_TO`），見下方說明 |
 | `--quiet-first-run` | 第一次執行時不通知「本來就有貨」的品項 |
 | `--state` | 記錄上次庫存狀態的檔案（預設 `matcha_state.json`） |
+
+### 讓朋友也收到通知（群發）
+
+1. 請朋友用 LINE 掃描官方帳號的 QR code（在 LINE Developers 的 **Messaging API** 分頁），加為好友。
+2. 執行時加上 `--broadcast`：
+
+```bash
+python3 matcha_monitor.py --interval 600 --broadcast --keyword Unkaku --keyword Wako
+```
+
+- 群發模式不需要設定 `LINE_TO`。若有設定，「Cookie 失效」的提醒只會傳給你本人，不會發給朋友。
+- **每個好友各算一則**：免費方案每月則數有限（約 200 則），5 位好友時，一次到貨通知就用掉 5 則。
+  額度用完當月就發不出去，建議用 `--keyword` 只監控想買的商品。
+- 朋友封鎖官方帳號後就不會再收到。
 
 想開機自動跑，可以用 Windows「工作排程器」或 macOS/Linux 的 `cron`，每 10 分鐘執行一次
 `python3 matcha_monitor.py --once`（記得在排程裡設定上面三個環境變數）。

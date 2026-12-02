@@ -1,4 +1,5 @@
 import argparse
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -166,6 +167,24 @@ class LogicTests(unittest.TestCase):
             self.assertEqual(mm.load_state(path), {"Z": mm.OUT_OF_STOCK, "A": mm.IN_STOCK})
 
 
+class LinePushTests(unittest.TestCase):
+    def _send(self, to):
+        with mock.patch.object(mm.urllib.request, "urlopen") as urlopen:
+            mm.send_line_push("tok", to, "hi")
+            return urlopen.call_args.args[0]
+
+    def test_push_to_one_user(self):
+        req = self._send("Uabc")
+        self.assertEqual(req.full_url, mm.LINE_PUSH_URL)
+        self.assertEqual(json.loads(req.data)["to"], "Uabc")
+        self.assertEqual(req.get_header("Authorization"), "Bearer tok")
+
+    def test_broadcast_to_all_friends(self):
+        req = self._send(None)
+        self.assertEqual(req.full_url, mm.LINE_BROADCAST_URL)
+        self.assertNotIn("to", json.loads(req.data))
+
+
 class CheckOnceTests(unittest.TestCase):
     def test_sends_line_push_once_on_restock(self):
         pages = {
@@ -175,7 +194,7 @@ class CheckOnceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(url=mm.DEFAULT_URL, keyword=["Unkaku"], delay=0,
                                       state=str(Path(d) / "s.json"), dry_run=False,
-                                      quiet_first_run=False)
+                                      quiet_first_run=False, broadcast=False)
             with mock.patch.object(mm, "fetch", side_effect=lambda url, cookie=None: pages[url]), \
                  mock.patch.object(mm, "send_line_push") as push, \
                  mock.patch.object(mm, "log"):
@@ -186,6 +205,22 @@ class CheckOnceTests(unittest.TestCase):
                 push.reset_mock()
                 mm.check_once(args, "token", "Uxxx", "cookie", sleep=lambda s: None)
                 push.assert_not_called()
+
+    def test_broadcast_mode_works_without_user_id(self):
+        pages = {
+            mm.DEFAULT_URL: CATALOG_HTML,
+            "https://www.marukyu-koyamaen.co.jp/english/shop/products/1141020c1": REAL_MEMBER_HTML,
+        }
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(url=mm.DEFAULT_URL, keyword=["Unkaku"], delay=0,
+                                      state=str(Path(d) / "s.json"), dry_run=False,
+                                      quiet_first_run=False, broadcast=True)
+            with mock.patch.object(mm, "fetch", side_effect=lambda url, cookie=None: pages[url]), \
+                 mock.patch.object(mm, "send_line_push") as push, \
+                 mock.patch.object(mm, "log"):
+                mm.check_once(args, "token", None, "cookie", sleep=lambda s: None)
+                push.assert_called_once()
+                self.assertIsNone(push.call_args.args[1])  # None -> broadcast
 
 
 if __name__ == "__main__":
