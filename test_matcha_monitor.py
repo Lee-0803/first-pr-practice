@@ -206,6 +206,22 @@ class CheckOnceTests(unittest.TestCase):
                 mm.check_once(args, "token", "Uxxx", "cookie", sleep=lambda s: None)
                 push.assert_not_called()
 
+    def test_product_urls_skip_catalog_and_use_page_title(self):
+        url = "https://www.marukyu-koyamaen.co.jp/english/shop/products/1141020c1"
+        page = "<html><head><title>Unkaku | Matcha | Marukyu Koyamaen Online Shop</title></head>" + REAL_MEMBER_HTML
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(url=mm.DEFAULT_URL, keyword=[], product=[url], delay=0,
+                                      state=str(Path(d) / "s.json"), dry_run=True,
+                                      quiet_first_run=False, broadcast=False)
+            fetched = []
+            def fake_fetch(u, cookie=None):
+                fetched.append(u)
+                return page
+            with mock.patch.object(mm, "fetch", side_effect=fake_fetch), mock.patch.object(mm, "log"):
+                vs = mm.check_once(args, None, None, "cookie", sleep=lambda s: None)
+            self.assertEqual(fetched, [url])  # catalog not fetched
+            self.assertEqual([v.label for v in vs if v.status == mm.IN_STOCK], ["Unkaku 40g can"])
+
     def test_broadcast_mode_works_without_user_id(self):
         pages = {
             mm.DEFAULT_URL: CATALOG_HTML,

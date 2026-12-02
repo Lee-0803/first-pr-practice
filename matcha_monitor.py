@@ -20,6 +20,7 @@ Examples:
     python matcha_monitor.py --once --dry-run                 # check once, print only
     python matcha_monitor.py --keyword Wako --keyword Kinrin  # only watch these
     python matcha_monitor.py --interval 300                   # check every 5 minutes
+    python matcha_monitor.py --product https://.../products/1141020c1  # watch one page
 """
 
 from __future__ import annotations
@@ -180,6 +181,15 @@ _SIZE = re.compile(r'pa-size"><dt>[^<]*</dt><dd>([^<]+)</dd>')
 _PRICE_SPAN = re.compile(r'<span class="woocs_price_code.*?</span></span>', re.S)
 
 
+_TITLE = re.compile(r"<title>(.*?)</title>", re.S | re.I)
+
+
+def page_title(html: str) -> str:
+    """Product name from a page title like 'Unkaku | Matcha | Marukyu Koyamaen Online Shop'."""
+    m = _TITLE.search(html)
+    return unescape(m.group(1)).split("|")[0].strip() if m else ""
+
+
 def detect_stock(fragment: str) -> str:
     """Classify an HTML fragment of one size row."""
     explicit = _STOCK_CLASS.search(fragment)
@@ -327,14 +337,22 @@ def log(msg: str) -> None:
 
 def check_once(args, token: str | None, to: str | None, cookie: str | None,
                sleep=time.sleep) -> list[Variation]:
-    products = filter_products(parse_catalog(fetch(args.url, cookie), args.url), args.keyword)
+    product_urls = getattr(args, "product", None) or []
+    if product_urls:
+        # Watch the given product pages directly; names come from each page's <title>.
+        products = [Product(name="", url=u) for u in product_urls]
+    else:
+        products = filter_products(parse_catalog(fetch(args.url, cookie), args.url), args.keyword)
     log(f"{len(products)} product(s) to check")
 
     variations: list[Variation] = []
     for i, product in enumerate(products):
         if i:
             sleep(args.delay)  # be polite: one product page every few seconds
-        variations.extend(parse_product_page(fetch(product.url, cookie), product))
+        html = fetch(product.url, cookie)
+        if not product.name:
+            product = Product(name=page_title(html) or product.url, url=product.url)
+        variations.extend(parse_product_page(html, product))
 
     for v in variations:
         log(f"  {STATUS_LABEL[v.status]}  {v.label}  ({v.sku})")
@@ -363,6 +381,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--interval", type=int, default=300, help="seconds between checks (default 300)")
     ap.add_argument("--delay", type=float, default=3.0, help="seconds between product pages (default 3)")
     ap.add_argument("--once", action="store_true", help="check once and exit")
+    ap.add_argument("--product", action="append", default=[], metavar="URL",
+                    help="watch this product page directly (repeatable); skips the catalog")
     ap.add_argument("--keyword", action="append", default=[],
                     help="only watch products whose name contains this (repeatable)")
     ap.add_argument("--state", default="matcha_state.json", help="file that remembers last stock status")

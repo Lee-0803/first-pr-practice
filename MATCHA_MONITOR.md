@@ -65,6 +65,7 @@ python3 matcha_monitor.py --interval 300 --keyword Wako --keyword Kinrin --keywo
 | 參數 | 說明 |
 | --- | --- |
 | `--interval 300` | 每幾秒檢查一次（預設 300 = 5 分鐘，最低 120） |
+| `--product 網址` | 直接監控某個商品頁，可重複；有給就不讀目錄頁、也不看 `--keyword` |
 | `--keyword Wako` | 只監控名稱包含此字的商品，可重複；不給就監控全部（約 53 項，較慢） |
 | `--delay 3` | 每個商品頁之間間隔幾秒，避免對網站造成負擔 |
 | `--once` | 只檢查一次就結束（搭配排程器使用） |
