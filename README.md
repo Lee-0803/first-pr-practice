@@ -13,3 +13,8 @@ python -m unittest -v
 ```
 
 每次 push 或開 PR 時,GitHub Actions 也會自動執行測試。
+
+## 抹茶到貨監控
+
+`matcha_monitor.py`：定期檢查丸久小山園抹茶是否有貨，到貨時用 LINE 推播通知。
+設定與使用方式請看 [MATCHA_MONITOR.md](MATCHA_MONITOR.md)。

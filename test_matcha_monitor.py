@@ -1,0 +1,147 @@
+import argparse
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import matcha_monitor as mm
+
+# Trimmed copy of the real catalog markup (Dec 2026).
+CATALOG_HTML = """
+<html><head><title>Matcha</title></head><body>
+<ul class="products">
+<li class="navi navi-products"><a href="/x">nav</a></li>
+<li class="product product-type-variable status-publish first" id="item-352">
+ <a class="woocommerce-loop-product__link" href="https://www.marukyu-koyamaen.co.jp/english/shop/products/1141020c1" title="Unkaku">
+ <span class="product-flashs"><span class="product-flash">Principal matcha</span></span>
+ <div class="product-image"><img src="a.jpg" alt="" /></div>
+ <div class="product-name"><h4>Unkaku</h4></div>
+ <div class="product-price price"><span>&yen;3,700</span></div> </a></li>
+<li class="product product-type-variable status-publish " id="item-379">
+ <a class="woocommerce-loop-product__link" href="/english/shop/products/1171020c1" title="Yugen">
+ <div class="product-name"><h4>Yugen</h4></div> </a></li>
+</ul></body></html>
+"""
+
+PRICE = ('<span class="woocs_price_code woocs_price_JPY" data-product-id="1">'
+         '<span class="woocommerce-Price-amount amount"><bdi>&yen;3,700</bdi></span></span>')
+
+
+def row(vid, sku, size, extra=""):
+    return (f'<div class="product-form-row product-form-row-{vid}" data-variation_id="{vid}">'
+            '<div class="woocommerce-variation single_variation product-form-info-block">'
+            f'<div class="product-attributes"><dl class="pa pa-sku"><dt>SKU</dt><dd>{sku}</dd></dl>'
+            f'<dl class="pa pa-size"><dt>Size</dt><dd>{size}</dd></dl></div>'
+            f'<div class="price">{PRICE}</div></div>{extra}</div>')
+
+
+TAIL = '<label class="woocs_auto_switcher"><p>Select currency</p></label><p>Sold out notice elsewhere</p>'
+
+# Real guest-view markup: no stock info, login notice instead.
+GUEST_PRODUCT_HTML = (
+    '<div class="variations_form cart" >' + row(16920, "1141020C1", "20g can")
+    + '<p class="notice"><strong>You must <a href="https://example/account">register and login</a>'
+    ' to shop.</strong></p></div>' + TAIL
+)
+
+# Logged-in view (markers assumed: standard WooCommerce stock / cart markup).
+MEMBER_PRODUCT_HTML = (
+    '<div class="variations_form cart" >'
+    + row(16920, "1141020C1", "20g can", '<p class="stock out-of-stock">Out of stock</p>')
+    + row(16921, "1141040C1", "40g can",
+          '<input type="number" name="quantity" value="1"><button class="add_to_cart">Add to cart</button>')
+    + row(16922, "1141100C1", "100g can")
+    + '</div>' + TAIL
+)
+
+
+class CatalogTests(unittest.TestCase):
+    def test_parses_product_cards(self):
+        products = mm.parse_catalog(CATALOG_HTML)
+        self.assertEqual([p.name for p in products], ["Unkaku", "Yugen"])
+        self.assertEqual(products[1].url,
+                         "https://www.marukyu-koyamaen.co.jp/english/shop/products/1171020c1")
+
+    def test_cloudflare_page_raises_blocked(self):
+        with self.assertRaises(mm.BlockedError):
+            mm.parse_catalog("<html><head><title>Just a moment...</title></head></html>")
+
+    def test_empty_page_raises_parse_error(self):
+        with self.assertRaises(mm.ParseError):
+            mm.parse_catalog("<html><body><p>nothing</p></body></html>")
+
+    def test_keyword_filter(self):
+        products = mm.filter_products(mm.parse_catalog(CATALOG_HTML), ["yuGEN"])
+        self.assertEqual([p.name for p in products], ["Yugen"])
+
+
+class ProductPageTests(unittest.TestCase):
+    product = mm.Product("Unkaku", "https://x/products/1141020c1")
+
+    def test_guest_page_requires_login(self):
+        with self.assertRaises(mm.LoginRequiredError):
+            mm.parse_product_page(GUEST_PRODUCT_HTML, self.product)
+
+    def test_member_page_per_size_status(self):
+        vs = mm.parse_product_page(MEMBER_PRODUCT_HTML, self.product)
+        self.assertEqual([(v.sku, v.size, v.status) for v in vs], [
+            ("1141020C1", "20g can", mm.OUT_OF_STOCK),
+            ("1141040C1", "40g can", mm.IN_STOCK),
+            ("1141100C1", "100g can", mm.UNKNOWN),  # page text after the rows is ignored
+        ])
+
+    def test_disabled_button_is_out_of_stock(self):
+        self.assertEqual(mm.detect_stock('<button class="x" disabled>Add</button>'), mm.OUT_OF_STOCK)
+
+    def test_price_markup_is_not_a_marker(self):
+        self.assertEqual(mm.detect_stock(row(1, "A", "20g")), mm.UNKNOWN)
+
+
+class LogicTests(unittest.TestCase):
+    def v(self, sku, status):
+        return mm.Variation("Wako", "https://x/wako", sku, sku, status)
+
+    def test_restock_detection_and_no_repeat(self):
+        now = [self.v("A", mm.IN_STOCK), self.v("B", mm.OUT_OF_STOCK), self.v("C", mm.IN_STOCK)]
+        prev = {"A": mm.OUT_OF_STOCK, "C": mm.IN_STOCK}
+        self.assertEqual([v.sku for v in mm.find_restocked(now, prev)], ["A"])
+
+    def test_quiet_first_run(self):
+        self.assertEqual(mm.find_restocked([self.v("A", mm.IN_STOCK)], {}, notify_first_run=False), [])
+
+    def test_message_groups_links(self):
+        msg = mm.build_message([self.v("20g", mm.IN_STOCK), self.v("40g", mm.IN_STOCK)])
+        self.assertIn("Wako 20g", msg)
+        self.assertEqual(msg.count("https://x/wako"), 1)
+
+    def test_state_keeps_unchecked_entries(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "s.json"
+            mm.save_state(path, [self.v("A", mm.IN_STOCK)], {"Z": mm.OUT_OF_STOCK})
+            self.assertEqual(mm.load_state(path), {"Z": mm.OUT_OF_STOCK, "A": mm.IN_STOCK})
+
+
+class CheckOnceTests(unittest.TestCase):
+    def test_sends_line_push_once_on_restock(self):
+        pages = {
+            mm.DEFAULT_URL: CATALOG_HTML,
+            "https://www.marukyu-koyamaen.co.jp/english/shop/products/1141020c1": MEMBER_PRODUCT_HTML,
+        }
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(url=mm.DEFAULT_URL, keyword=["Unkaku"], delay=0,
+                                      state=str(Path(d) / "s.json"), dry_run=False,
+                                      quiet_first_run=False)
+            with mock.patch.object(mm, "fetch", side_effect=lambda url, cookie=None: pages[url]), \
+                 mock.patch.object(mm, "send_line_push") as push, \
+                 mock.patch.object(mm, "log"):
+                mm.check_once(args, "token", "Uxxx", "cookie", sleep=lambda s: None)
+                push.assert_called_once()
+                self.assertIn("Unkaku 40g can", push.call_args.args[2])
+                self.assertNotIn("20g", push.call_args.args[2])
+                push.reset_mock()
+                mm.check_once(args, "token", "Uxxx", "cookie", sleep=lambda s: None)
+                push.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

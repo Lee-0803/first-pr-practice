@@ -1,0 +1,85 @@
+# 丸久小山園抹茶到貨監控 + LINE 推播
+
+`matcha_monitor.py` 會定期檢查 [丸久小山園英文商店](https://www.marukyu-koyamaen.co.jp/english/shop/products/catalog/matcha)
+的抹茶商品，**每個規格（20g 罐、40g 罐、100g 袋…）** 只要從「沒貨」變成「有貨」，就透過 LINE 推播通知你。
+
+只用 Python 標準函式庫，不需要 `pip install` 任何東西（需要 Python 3.9 以上）。
+
+> ⚠️ **重要：丸久小山園只對「已登入的會員」顯示庫存。**
+> 沒登入時商品頁只會顯示「You must register and login to shop」，看不到有沒有貨。
+> 所以程式需要你瀏覽器登入後的 Cookie（`MARUKYU_COOKIE`）。
+
+---
+
+## 1. 建立 LINE 推播機器人（LINE Messaging API）
+
+> LINE Notify 已於 2025/3/31 停止服務，現在要用 **LINE Messaging API**。
+
+1. 到 [LINE Developers](https://developers.line.biz/console/) 用你的 LINE 帳號登入。
+2. 建立 Provider → 建立 **Messaging API** channel（依畫面指示會一併建立一個 LINE 官方帳號）。
+3. 在 channel 的 **Messaging API** 分頁：
+   - 用 QR code 把這個官方帳號**加為好友**（不加好友收不到推播）。
+   - 最下方 **Channel access token (long-lived)** 按 Issue，複製起來 → 這是 `LINE_CHANNEL_ACCESS_TOKEN`。
+4. 在 **Basic settings** 分頁最下方找到 **Your user ID**（`U` 開頭）→ 這是 `LINE_TO`。
+
+免費方案每月可推播的則數有上限（約 200 則），本程式只在「到貨」時才發訊息，一般用量足夠。
+
+## 2. 取得丸久小山園登入 Cookie
+
+1. 用 Chrome 登入 <https://www.marukyu-koyamaen.co.jp/english/shop/account>。
+2. 打開任一抹茶商品頁，按 `F12` → **Network** 分頁 → 重新整理頁面。
+3. 點最上面那筆請求（商品頁本身）→ **Headers** → **Request Headers** → 複製 `cookie:` 後面整串文字
+   → 這是 `MARUKYU_COOKIE`。
+
+Cookie 等同你的登入狀態，**不要分享給別人、不要 commit 進 git**。
+Cookie 過期時程式會在 log 顯示警告，並推一則「登入已失效」的 LINE 訊息提醒你更新。
+
+## 3. 執行
+
+先用 `--dry-run` 測試（只印結果、不發 LINE）：
+
+**Windows (PowerShell)**
+
+```powershell
+$env:MARUKYU_COOKIE = "貼上 cookie"
+$env:LINE_CHANNEL_ACCESS_TOKEN = "貼上 token"
+$env:LINE_TO = "Uxxxxxxxxxxxxxxxx"
+python matcha_monitor.py --once --dry-run --keyword Wako
+```
+
+**macOS / Linux**
+
+```bash
+export MARUKYU_COOKIE="貼上 cookie"
+export LINE_CHANNEL_ACCESS_TOKEN="貼上 token"
+export LINE_TO="Uxxxxxxxxxxxxxxxx"
+python3 matcha_monitor.py --once --dry-run --keyword Wako
+```
+
+確認輸出每個規格都顯示 ✅ 有貨 / ❌ 缺貨（而不是 ❔ 未知）後，拿掉 `--once --dry-run` 讓它常駐執行：
+
+```bash
+python3 matcha_monitor.py --interval 600 --keyword Wako --keyword Kinrin --keyword Unkaku
+```
+
+| 參數 | 說明 |
+| --- | --- |
+| `--interval 600` | 每幾秒檢查一次（預設 600 = 10 分鐘，最低 120） |
+| `--keyword Wako` | 只監控名稱包含此字的商品，可重複；不給就監控全部（約 53 項，較慢） |
+| `--delay 3` | 每個商品頁之間間隔幾秒，避免對網站造成負擔 |
+| `--once` | 只檢查一次就結束（搭配排程器使用） |
+| `--dry-run` | 不發 LINE，只印出會發的內容 |
+| `--quiet-first-run` | 第一次執行時不通知「本來就有貨」的品項 |
+| `--state` | 記錄上次庫存狀態的檔案（預設 `matcha_state.json`） |
+
+想開機自動跑，可以用 Windows「工作排程器」或 macOS/Linux 的 `cron`，每 10 分鐘執行一次
+`python3 matcha_monitor.py --once`（記得在排程裡設定上面三個環境變數）。
+
+## 注意事項
+
+- **請在自己的電腦／家用網路執行。** 網站使用 Cloudflare 防護，雲端主機（含 GitHub Actions）的 IP
+  常被擋下並顯示 “Just a moment...”，程式會在 log 中提示 `Cloudflare bot check`。
+- 檢查間隔請不要設太短，對商店保持禮貌，也避免帳號或 IP 被封鎖。
+- 若輸出全部是 **❔ 未知**，代表登入後頁面的「有貨/缺貨」標示與程式預期不同。
+  請把一個「有貨」和一個「缺貨」商品頁存成 HTML（Ctrl+S）提供給開發者調整
+  `IN_STOCK_MARKERS` / `OUT_OF_STOCK_MARKERS`。
