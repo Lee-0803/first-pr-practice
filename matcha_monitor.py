@@ -182,6 +182,20 @@ _PRICE_SPAN = re.compile(r'<span class="woocs_price_code.*?</span></span>', re.S
 
 
 _TITLE = re.compile(r"<title>(.*?)</title>", re.S | re.I)
+_SHIP_SELECT = re.compile(r'<select[^>]*name="calc_shipping_country"[^>]*>(.*?)</select>', re.S)
+_OPTION = re.compile(r'<option value="([A-Z]{2})"[^>]*>([^<]*)</option>')
+
+
+def parse_ship_countries(html: str) -> dict[str, str] | None:
+    """Countries in the 'Calculate Shipping & Handling Fee' dropdown ({code: name}).
+
+    The shop opens and closes destinations over time, so this tells whether it
+    currently ships to e.g. Taiwan (TW). None when the dropdown isn't on the page.
+    """
+    m = _SHIP_SELECT.search(html)
+    if not m:
+        return None
+    return {code: unescape(name).strip() for code, name in _OPTION.findall(m.group(1))}
 
 
 def page_title(html: str) -> str:
@@ -271,9 +285,11 @@ def load_state(path: Path) -> dict[str, str]:
         return {}
 
 
-def save_state(path: Path, variations: list[Variation], previous: dict[str, str]) -> None:
+def save_state(path: Path, variations: list[Variation], previous: dict[str, str],
+               extra: dict[str, str] | None = None) -> None:
     data = dict(previous)  # keep entries for products not checked this round
     data.update({v.sku: v.status for v in variations})
+    data.update(extra or {})
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -293,14 +309,29 @@ def filter_products(products: list[Product], keywords: list[str]) -> list[Produc
     return [p for p in products if any(k in p.name.lower() for k in kws)]
 
 
-def build_message(restocked: list[Variation]) -> str:
-    lines = ["🍵 抹茶到貨通知！快去購買："]
-    last_url = None
-    for v in restocked:
-        lines.append(f"・{v.label}")
-        if v.url != last_url:
-            lines.append(f"  {v.url}")
-            last_url = v.url
+def ship_line(country: str, ships: bool | None) -> str:
+    if ships is None:
+        return f"🚚 寄送 {country}：無法確認"
+    return f"🚚 寄送 {country}：{'✅ 目前可以寄送' if ships else '❌ 目前不開放'}"
+
+
+def build_message(restocked: list[Variation], country: str | None = None,
+                  ships: bool | None = None, ship_opened: bool = False) -> str:
+    lines: list[str] = []
+    if ship_opened:
+        lines.append(f"🚚 丸久小山園現在開放寄送 {country} 了！")
+    if restocked:
+        if lines:
+            lines.append("")
+        lines.append("🍵 抹茶到貨通知！快去購買：")
+        last_url = None
+        for v in restocked:
+            lines.append(f"・{v.label}")
+            if v.url != last_url:
+                lines.append(f"  {v.url}")
+                last_url = v.url
+        if country and not ship_opened:
+            lines.append(ship_line(country, ships))
     return "\n".join(lines)[:4900]  # LINE text message limit is 5000 chars
 
 
@@ -345,6 +376,8 @@ def check_once(args, token: str | None, to: str | None, cookie: str | None,
         products = filter_products(parse_catalog(fetch(args.url, cookie), args.url), args.keyword)
     log(f"{len(products)} product(s) to check")
 
+    country = (getattr(args, "country", "TW") or "").upper() or None
+    ship_countries: dict[str, str] | None = None
     variations: list[Variation] = []
     for i, product in enumerate(products):
         if i:
@@ -353,9 +386,14 @@ def check_once(args, token: str | None, to: str | None, cookie: str | None,
         if not product.name:
             product = Product(name=page_title(html) or product.url, url=product.url)
         variations.extend(parse_product_page(html, product))
+        if ship_countries is None:
+            ship_countries = parse_ship_countries(html)
 
     for v in variations:
         log(f"  {STATUS_LABEL[v.status]}  {v.label}  ({v.sku})")
+    ships = None if ship_countries is None or not country else country in ship_countries
+    if country:
+        log("  " + ship_line(country, ships))
     if variations and all(v.status == UNKNOWN for v in variations):
         log("WARNING: no stock markers recognised on any product page; "
             "the site layout may differ from what this script expects.")
@@ -363,15 +401,21 @@ def check_once(args, token: str | None, to: str | None, cookie: str | None,
     state_path = Path(args.state)
     previous = load_state(state_path)
     restocked = find_restocked(variations, previous, notify_first_run=not args.quiet_first_run)
-    if restocked:
-        message = build_message(restocked)
+    ship_key = f"__ships_to_{country}" if country else None
+    ship_opened = bool(
+        ships and ship_key and previous.get(ship_key) != "yes"
+        and (previous or not args.quiet_first_run)
+    )
+    if restocked or ship_opened:
+        message = build_message(restocked, country, ships, ship_opened)
         if args.dry_run or not (token and (to or args.broadcast)):
             log("Would notify:\n" + message)
         else:
             send_line_push(token, None if args.broadcast else to, message)
             target = "all friends" if args.broadcast else "you"
-            log(f"LINE notification sent to {target} for {len(restocked)} item(s)")
-    save_state(state_path, variations, previous)
+            log(f"LINE notification sent to {target}")
+    extra = {ship_key: "yes" if ships else "no"} if ship_key and ships is not None else None
+    save_state(state_path, variations, previous, extra)
     return variations
 
 
@@ -389,6 +433,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="print instead of sending LINE messages")
     ap.add_argument("--broadcast", action="store_true",
                     help="send restock alerts to every friend of the LINE official account")
+    ap.add_argument("--country", default="TW",
+                    help="2-letter code of your shipping country to watch in the shipping "
+                         "dropdown (default TW = Taiwan); '' to disable")
     ap.add_argument("--quiet-first-run", action="store_true",
                     help="don't notify for items already in stock on the first run")
     args = ap.parse_args(argv)

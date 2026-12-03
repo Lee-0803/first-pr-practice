@@ -86,6 +86,63 @@ REAL_MEMBER_HTML = (
 )
 
 
+def ship_dropdown(codes):
+    """Real 'Calculate Shipping & Handling Fee' dropdown markup (Dec 2026)."""
+    names = {"CH": "Switzerland", "TW": "Taiwan", "TH": "Thailand", "US": "United States (US)"}
+    opts = "".join(f'<option value="{c}" >{names[c]}</option>' for c in codes)
+    return ('<section class="shipping-calculator-form" id="shipping-calculator-form">'
+            '<p class="form-row" id="calc_shipping_country_field"><label for="calc_shipping_country">'
+            'Country / region</label> <select name="calc_shipping_country" id="calc_shipping_country" '
+            'class="country_to_state country_select" rel="calc_shipping_state">'
+            '<option value="default">Select a country / region&hellip;</option>'
+            f'{opts}</select></p></section>')
+
+
+NO_TAIWAN = ["CH", "TH", "US"]       # what the shop showed on 2026-12-02
+WITH_TAIWAN = ["CH", "TW", "TH", "US"]
+
+
+class ShippingTests(unittest.TestCase):
+    def test_parse_dropdown(self):
+        self.assertEqual(mm.parse_ship_countries(ship_dropdown(WITH_TAIWAN))["TW"], "Taiwan")
+        self.assertNotIn("TW", mm.parse_ship_countries(ship_dropdown(NO_TAIWAN)))
+        self.assertIsNone(mm.parse_ship_countries("<html>no dropdown</html>"))
+
+    def _run(self, state, codes, quiet=False, product_html=None):
+        url = "https://www.marukyu-koyamaen.co.jp/english/shop/products/1141020c1"
+        page = "<title>Unkaku | Matcha</title>" + (product_html or REAL_MEMBER_HTML) + ship_dropdown(codes)
+        args = argparse.Namespace(url=mm.DEFAULT_URL, keyword=[], product=[url], delay=0,
+                                  state=str(state), dry_run=False, quiet_first_run=quiet,
+                                  broadcast=False, country="TW")
+        with mock.patch.object(mm, "fetch", return_value=page), \
+             mock.patch.object(mm, "send_line_push") as push, \
+             mock.patch.object(mm, "log"):
+            mm.check_once(args, "token", "Uxxx", "cookie", sleep=lambda s: None)
+        return [c.args[2] for c in push.call_args_list]
+
+    def test_notifies_when_taiwan_opens_and_shows_status_with_restock(self):
+        all_out = REAL_MEMBER_HTML.replace('stock in-stock">In stock', 'stock out-of-stock">Out of stock')
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "s.json"
+            first = self._run(state, NO_TAIWAN)  # 40g restock, but Taiwan closed
+            self.assertEqual(len(first), 1)
+            self.assertIn("Unkaku 40g can", first[0])
+            self.assertIn("❌ 目前不開放", first[0])
+            # Taiwan opens while nothing new is in stock -> its own alert
+            self.assertEqual(len(self._run(state, WITH_TAIWAN, product_html=all_out)), 1)
+            # still open, nothing changed -> silent
+            self.assertEqual(self._run(state, WITH_TAIWAN, product_html=all_out), [])
+            # closes and reopens -> alert again
+            self.assertEqual(self._run(state, NO_TAIWAN, product_html=all_out), [])
+            msgs = self._run(state, WITH_TAIWAN, product_html=all_out)
+            self.assertEqual(len(msgs), 1)
+            self.assertIn("開放寄送 TW", msgs[0])
+
+    def test_quiet_first_run_skips_shipping_alert(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self._run(Path(d) / "s.json", WITH_TAIWAN, quiet=True), [])
+
+
 class CatalogTests(unittest.TestCase):
     def test_parses_product_cards(self):
         products = mm.parse_catalog(CATALOG_HTML)

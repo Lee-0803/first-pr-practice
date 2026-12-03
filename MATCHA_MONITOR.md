@@ -71,8 +71,18 @@ python3 matcha_monitor.py --interval 300 --keyword Wako --keyword Kinrin --keywo
 | `--once` | 只檢查一次就結束（搭配排程器使用） |
 | `--dry-run` | 不發 LINE，只印出會發的內容 |
 | `--broadcast` | 群發給**所有加入官方帳號的好友**（不需要 `LINE_TO`），見下方說明 |
+| `--country TW` | 同時檢查「Calculate Shipping & Handling Fee」選單裡有沒有這個國家（預設 TW = 台灣）；`--country ""` 關閉 |
 | `--quiet-first-run` | 第一次執行時不通知「本來就有貨」的品項 |
 | `--state` | 記錄上次庫存狀態的檔案（預設 `matcha_state.json`） |
+
+### 台灣是否開放寄送
+
+丸久小山園會不定期開關可寄送的國家，台灣有時不在「Calculate Shipping & Handling Fee」的國家選單裡。
+程式每輪會順便檢查（不會多發請求），畫面會顯示 `🚚 寄送 TW：✅ 目前可以寄送 / ❌ 目前不開放`：
+
+- 台灣從「不開放」變成「可以寄送」時，會發一則 LINE 通知。
+- 到貨通知裡也會附上目前能不能寄台灣。
+- 這個選單只有登入後才看得到，所以一樣需要 `MARUKYU_COOKIE`。
 
 ### 讓朋友也收到通知（群發）
 
