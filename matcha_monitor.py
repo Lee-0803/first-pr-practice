@@ -326,21 +326,32 @@ def ship_line(country: str, ships: bool | None) -> str:
     return f"🚚 寄送 {country}：{'✅ 目前可以寄送' if ships else '❌ 目前不開放'}"
 
 
+def _item_lines(items: list[Variation]) -> list[str]:
+    lines, last_url = [], None
+    for v in items:
+        lines.append(f"・{v.label}")
+        if v.url != last_url:
+            lines.append(f"  {v.url}")
+            last_url = v.url
+    return lines
+
+
 def build_message(restocked: list[Variation], country: str | None = None,
-                  ships: bool | None = None, ship_opened: bool = False) -> str:
+                  ships: bool | None = None, ship_opened: bool = False,
+                  in_stock: list[Variation] | None = None) -> str:
     lines: list[str] = []
     if ship_opened:
         lines.append(f"🚚 丸久小山園現在開放寄送 {country} 了！")
+        # Items already in stock (alerted earlier while shipping was closed) are buyable now.
+        already = [v for v in (in_stock or []) if v not in restocked]
+        if already:
+            lines.append("目前有貨，可以下單：")
+            lines.extend(_item_lines(already))
     if restocked:
         if lines:
             lines.append("")
         lines.append("🍵 抹茶到貨通知！快去購買：")
-        last_url = None
-        for v in restocked:
-            lines.append(f"・{v.label}")
-            if v.url != last_url:
-                lines.append(f"  {v.url}")
-                last_url = v.url
+        lines.extend(_item_lines(restocked))
         if country and not ship_opened:
             lines.append(ship_line(country, ships))
     return "\n".join(lines)[:4900]  # LINE text message limit is 5000 chars
@@ -418,7 +429,8 @@ def check_once(args, token: str | None, to: str | None, cookie: str | None,
         and (previous or not args.quiet_first_run)
     )
     if restocked or ship_opened:
-        message = build_message(restocked, country, ships, ship_opened)
+        in_stock = [v for v in variations if v.status == IN_STOCK]
+        message = build_message(restocked, country, ships, ship_opened, in_stock)
         if args.dry_run or not (token and (to or args.broadcast)):
             log("Would notify:\n" + message)
         else:

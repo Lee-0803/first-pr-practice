@@ -143,6 +143,17 @@ class ShippingTests(unittest.TestCase):
             self.assertEqual(len(msgs), 1)
             self.assertIn("開放寄送 TW", msgs[0])
 
+    def test_taiwan_opening_lists_items_already_in_stock(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "s.json"
+            self._run(state, NO_TAIWAN)            # 40g alerted while Taiwan closed
+            msgs = self._run(state, WITH_TAIWAN)   # 40g still in stock, Taiwan opens
+            self.assertEqual(len(msgs), 1)
+            self.assertIn("開放寄送 TW", msgs[0])
+            self.assertIn("目前有貨，可以下單", msgs[0])
+            self.assertIn("Unkaku 40g can", msgs[0])
+            self.assertNotIn("20g", msgs[0])
+
     def test_quiet_first_run_skips_shipping_alert(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(self._run(Path(d) / "s.json", WITH_TAIWAN, quiet=True), [])
