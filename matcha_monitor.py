@@ -183,7 +183,17 @@ _PRICE_SPAN = re.compile(r'<span class="woocs_price_code.*?</span></span>', re.S
 
 _TITLE = re.compile(r"<title>(.*?)</title>", re.S | re.I)
 _SHIP_SELECT = re.compile(r'<select[^>]*name="calc_shipping_country"[^>]*>(.*?)</select>', re.S)
-_OPTION = re.compile(r'<option value="([A-Z]{2})"[^>]*>([^<]*)</option>')
+_OPTION = re.compile(r'<option value="([^"]*)"[^>]*>([^<]*)</option>')
+# Extra name matches, in case the option's code isn't the usual ISO code.
+COUNTRY_NAME_HINTS = {"TW": ("taiwan",)}
+
+
+def ships_to(countries: dict[str, str], country: str) -> bool:
+    """True if the dropdown offers this country, by code or (for TW) by name."""
+    if country in countries:
+        return True
+    hints = COUNTRY_NAME_HINTS.get(country, ())
+    return any(h in name.lower() for name in countries.values() for h in hints)
 
 
 def parse_ship_countries(html: str) -> dict[str, str] | None:
@@ -195,7 +205,8 @@ def parse_ship_countries(html: str) -> dict[str, str] | None:
     m = _SHIP_SELECT.search(html)
     if not m:
         return None
-    return {code: unescape(name).strip() for code, name in _OPTION.findall(m.group(1))}
+    return {code: unescape(name).strip() for code, name in _OPTION.findall(m.group(1))
+            if code != "default"}
 
 
 def page_title(html: str) -> str:
@@ -391,7 +402,7 @@ def check_once(args, token: str | None, to: str | None, cookie: str | None,
 
     for v in variations:
         log(f"  {STATUS_LABEL[v.status]}  {v.label}  ({v.sku})")
-    ships = None if ship_countries is None or not country else country in ship_countries
+    ships = None if ship_countries is None or not country else ships_to(ship_countries, country)
     if country:
         log("  " + ship_line(country, ships))
     if variations and all(v.status == UNKNOWN for v in variations):

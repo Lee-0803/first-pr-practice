@@ -108,6 +108,11 @@ class ShippingTests(unittest.TestCase):
         self.assertNotIn("TW", mm.parse_ship_countries(ship_dropdown(NO_TAIWAN)))
         self.assertIsNone(mm.parse_ship_countries("<html>no dropdown</html>"))
 
+    def test_taiwan_matched_by_code_or_full_name(self):
+        self.assertTrue(mm.ships_to({"TW": "Taiwan"}, "TW"))
+        self.assertTrue(mm.ships_to({"XX": "Taiwan, Republic of China"}, "TW"))
+        self.assertFalse(mm.ships_to({"TH": "Thailand", "CH": "Switzerland"}, "TW"))
+
     def _run(self, state, codes, quiet=False, product_html=None):
         url = "https://www.marukyu-koyamaen.co.jp/english/shop/products/1141020c1"
         page = "<title>Unkaku | Matcha</title>" + (product_html or REAL_MEMBER_HTML) + ship_dropdown(codes)
