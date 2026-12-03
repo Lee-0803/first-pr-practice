@@ -113,46 +113,60 @@ class ShippingTests(unittest.TestCase):
         self.assertTrue(mm.ships_to({"XX": "Taiwan, Republic of China"}, "TW"))
         self.assertFalse(mm.ships_to({"TH": "Thailand", "CH": "Switzerland"}, "TW"))
 
-    def _run(self, state, codes, quiet=False, product_html=None):
+    def _run(self, state, codes, quiet=False, product_html=None, notify_anyway=False):
         url = "https://www.marukyu-koyamaen.co.jp/english/shop/products/1141020c1"
         page = "<title>Unkaku | Matcha</title>" + (product_html or REAL_MEMBER_HTML) + ship_dropdown(codes)
         args = argparse.Namespace(url=mm.DEFAULT_URL, keyword=[], product=[url], delay=0,
                                   state=str(state), dry_run=False, quiet_first_run=quiet,
-                                  broadcast=False, country="TW")
+                                  broadcast=False, country="TW",
+                                  notify_without_shipping=notify_anyway)
         with mock.patch.object(mm, "fetch", return_value=page), \
              mock.patch.object(mm, "send_line_push") as push, \
              mock.patch.object(mm, "log"):
             mm.check_once(args, "token", "Uxxx", "cookie", sleep=lambda s: None)
         return [c.args[2] for c in push.call_args_list]
 
-    def test_notifies_when_taiwan_opens_and_shows_status_with_restock(self):
-        all_out = REAL_MEMBER_HTML.replace('stock in-stock">In stock', 'stock out-of-stock">Out of stock')
-        with tempfile.TemporaryDirectory() as d:
-            state = Path(d) / "s.json"
-            first = self._run(state, NO_TAIWAN)  # 40g restock, but Taiwan closed
-            self.assertEqual(len(first), 1)
-            self.assertIn("Unkaku 40g can", first[0])
-            self.assertIn("❌ 目前不開放", first[0])
-            # Taiwan opens while nothing new is in stock -> its own alert
-            self.assertEqual(len(self._run(state, WITH_TAIWAN, product_html=all_out)), 1)
-            # still open, nothing changed -> silent
-            self.assertEqual(self._run(state, WITH_TAIWAN, product_html=all_out), [])
-            # closes and reopens -> alert again
-            self.assertEqual(self._run(state, NO_TAIWAN, product_html=all_out), [])
-            msgs = self._run(state, WITH_TAIWAN, product_html=all_out)
-            self.assertEqual(len(msgs), 1)
-            self.assertIn("開放寄送 TW", msgs[0])
+    ALL_OUT = REAL_MEMBER_HTML.replace('stock in-stock">In stock', 'stock out-of-stock">Out of stock')
 
-    def test_taiwan_opening_lists_items_already_in_stock(self):
+    def test_restock_while_taiwan_closed_is_silent_then_sent_when_it_opens(self):
         with tempfile.TemporaryDirectory() as d:
             state = Path(d) / "s.json"
-            self._run(state, NO_TAIWAN)            # 40g alerted while Taiwan closed
-            msgs = self._run(state, WITH_TAIWAN)   # 40g still in stock, Taiwan opens
+            self.assertEqual(self._run(state, NO_TAIWAN), [])        # 40g in stock, can't ship
+            self.assertEqual(self._run(state, NO_TAIWAN), [])        # still closed
+            msgs = self._run(state, WITH_TAIWAN)                     # Taiwan opens
             self.assertEqual(len(msgs), 1)
-            self.assertIn("開放寄送 TW", msgs[0])
-            self.assertIn("目前有貨，可以下單", msgs[0])
-            self.assertIn("Unkaku 40g can", msgs[0])
+            self.assertIn("開放寄送台灣", msgs[0])
+            self.assertIn("雲鶴 Unkaku 40g can", msgs[0])
             self.assertNotIn("20g", msgs[0])
+            self.assertEqual(self._run(state, WITH_TAIWAN), [])      # nothing new
+
+    def test_restock_while_taiwan_open_is_sent(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "s.json"
+            self.assertEqual(self._run(state, WITH_TAIWAN, product_html=self.ALL_OUT), [])
+            msgs = self._run(state, WITH_TAIWAN)                     # 40g restocks
+            self.assertEqual(len(msgs), 1)
+            self.assertIn("抹茶到貨通知", msgs[0])
+            self.assertIn("✅ 目前可以寄送", msgs[0])
+
+    def test_taiwan_opening_with_nothing_in_stock_is_silent(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "s.json"
+            self.assertEqual(self._run(state, NO_TAIWAN, product_html=self.ALL_OUT), [])
+            self.assertEqual(self._run(state, WITH_TAIWAN, product_html=self.ALL_OUT), [])
+
+    def test_reopening_resends_items_still_in_stock(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "s.json"
+            self.assertEqual(len(self._run(state, WITH_TAIWAN)), 1)
+            self.assertEqual(self._run(state, NO_TAIWAN), [])
+            self.assertEqual(len(self._run(state, WITH_TAIWAN)), 1)
+
+    def test_notify_without_shipping_flag_keeps_old_behaviour(self):
+        with tempfile.TemporaryDirectory() as d:
+            msgs = self._run(Path(d) / "s.json", NO_TAIWAN, notify_anyway=True)
+            self.assertEqual(len(msgs), 1)
+            self.assertIn("❌ 目前不開放", msgs[0])
 
     def test_quiet_first_run_skips_shipping_alert(self):
         with tempfile.TemporaryDirectory() as d:
@@ -214,6 +228,17 @@ class ProductPageTests(unittest.TestCase):
 
     def test_price_markup_is_not_a_marker(self):
         self.assertEqual(mm.detect_stock(row(1, "A", "20g")), mm.UNKNOWN)
+
+
+class ChineseNameTests(unittest.TestCase):
+    def test_label_includes_chinese_name(self):
+        for en, zh in [("Unkaku", "雲鶴"), ("Wako", "和光"), ("Yugen", "又玄"),
+                       ("Isuzu", "五十嵐"), ("Aoarashi", "青嵐")]:
+            v = mm.Variation(en, "u", "s", "20g can", mm.IN_STOCK)
+            self.assertEqual(v.label, f"{zh} {en} 20g can")
+
+    def test_unknown_product_keeps_english_name(self):
+        self.assertEqual(mm.Variation("Kinrin", "u", "s", "40g can", mm.IN_STOCK).label, "Kinrin 40g can")
 
 
 class LogicTests(unittest.TestCase):
@@ -293,7 +318,7 @@ class CheckOnceTests(unittest.TestCase):
             with mock.patch.object(mm, "fetch", side_effect=fake_fetch), mock.patch.object(mm, "log"):
                 vs = mm.check_once(args, None, None, "cookie", sleep=lambda s: None)
             self.assertEqual(fetched, [url])  # catalog not fetched
-            self.assertEqual([v.label for v in vs if v.status == mm.IN_STOCK], ["Unkaku 40g can"])
+            self.assertEqual([v.label for v in vs if v.status == mm.IN_STOCK], ["雲鶴 Unkaku 40g can"])
 
     def test_broadcast_mode_works_without_user_id(self):
         pages = {

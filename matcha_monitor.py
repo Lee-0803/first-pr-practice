@@ -63,6 +63,16 @@ IN_STOCK_MARKERS = (
 )
 LOGIN_REQUIRED_MARKER = "register and login</a> to shop"
 
+# Chinese names shown next to the English product name (key: English name, lower case).
+CHINESE_NAMES = {
+    "unkaku": "雲鶴",
+    "wako": "和光",
+    "yugen": "又玄",
+    "isuzu": "五十嵐",
+    "aoarashi": "青嵐",
+}
+COUNTRY_NAMES = {"TW": "台灣"}
+
 
 class BlockedError(RuntimeError):
     """The site returned a bot-protection page instead of real content."""
@@ -92,7 +102,9 @@ class Variation:
 
     @property
     def label(self) -> str:
-        return f"{self.product} {self.size}".strip()
+        zh = CHINESE_NAMES.get(self.product.lower())
+        name = f"{zh} {self.product}" if zh else self.product
+        return f"{name} {self.size}".strip()
 
 
 # --------------------------------------------------------------------------
@@ -321,9 +333,10 @@ def filter_products(products: list[Product], keywords: list[str]) -> list[Produc
 
 
 def ship_line(country: str, ships: bool | None) -> str:
+    name = COUNTRY_NAMES.get(country, country)
     if ships is None:
-        return f"🚚 寄送 {country}：無法確認"
-    return f"🚚 寄送 {country}：{'✅ 目前可以寄送' if ships else '❌ 目前不開放'}"
+        return f"🚚 寄送{name}：無法確認"
+    return f"🚚 寄送{name}：{'✅ 目前可以寄送' if ships else '❌ 目前不開放'}"
 
 
 def _item_lines(items: list[Variation]) -> list[str]:
@@ -339,22 +352,38 @@ def _item_lines(items: list[Variation]) -> list[str]:
 def build_message(restocked: list[Variation], country: str | None = None,
                   ships: bool | None = None, ship_opened: bool = False,
                   in_stock: list[Variation] | None = None) -> str:
-    lines: list[str] = []
     if ship_opened:
-        lines.append(f"🚚 丸久小山園現在開放寄送 {country} 了！")
-        # Items already in stock (alerted earlier while shipping was closed) are buyable now.
-        already = [v for v in (in_stock or []) if v not in restocked]
-        if already:
-            lines.append("目前有貨，可以下單：")
-            lines.extend(_item_lines(already))
-    if restocked:
-        if lines:
-            lines.append("")
-        lines.append("🍵 抹茶到貨通知！快去購買：")
+        # Shipping just opened: everything in stock right now is buyable.
+        name = COUNTRY_NAMES.get(country or "", country)
+        lines = [f"🚚 丸久小山園現在開放寄送{name}了！", "🍵 目前有貨，快去購買："]
+        lines.extend(_item_lines(in_stock or restocked))
+    else:
+        lines = ["🍵 抹茶到貨通知！快去購買："]
         lines.extend(_item_lines(restocked))
-        if country and not ship_opened:
+        if country:
             lines.append(ship_line(country, ships))
     return "\n".join(lines)[:4900]  # LINE text message limit is 5000 chars
+
+
+def decide_notification(restocked: list[Variation], in_stock: list[Variation],
+                        ships: bool | None, ship_opened: bool,
+                        require_shipping: bool) -> tuple[bool, str]:
+    """Whether to send a LINE message this round, and why (for the log).
+
+    With require_shipping, alerts only go out when the items can actually be
+    shipped: a restock while shipping is closed stays silent, and is announced
+    once shipping opens (the in-stock list is sent then). If the dropdown can't
+    be read (ships is None) restocks are still sent, so nothing is missed.
+    """
+    if ship_opened:
+        if in_stock:
+            return True, "shipping opened with items in stock"
+        return False, "shipping opened, but nothing is in stock"
+    if not restocked:
+        return False, ""
+    if require_shipping and ships is False:
+        return False, "restock found, but shipping is closed -> waiting for it to open"
+    return True, "restock"
 
 
 def send_line_push(token: str, to: str | None, text: str, timeout: int = 15) -> None:
@@ -428,8 +457,14 @@ def check_once(args, token: str | None, to: str | None, cookie: str | None,
         ships and ship_key and previous.get(ship_key) != "yes"
         and (previous or not args.quiet_first_run)
     )
-    if restocked or ship_opened:
-        in_stock = [v for v in variations if v.status == IN_STOCK]
+    in_stock = [v for v in variations if v.status == IN_STOCK]
+    notify, reason = decide_notification(
+        restocked, in_stock, ships, ship_opened,
+        require_shipping=bool(country) and not getattr(args, "notify_without_shipping", False),
+    )
+    if reason and not notify:
+        log(f"No LINE message: {reason}")
+    if notify:
         message = build_message(restocked, country, ships, ship_opened, in_stock)
         if args.dry_run or not (token and (to or args.broadcast)):
             log("Would notify:\n" + message)
@@ -459,6 +494,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--country", default="TW",
                     help="2-letter code of your shipping country to watch in the shipping "
                          "dropdown (default TW = Taiwan); '' to disable")
+    ap.add_argument("--notify-without-shipping", action="store_true",
+                    help="also send restock alerts while the shop doesn't ship to --country")
     ap.add_argument("--quiet-first-run", action="store_true",
                     help="don't notify for items already in stock on the first run")
     args = ap.parse_args(argv)

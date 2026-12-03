@@ -72,6 +72,7 @@ python3 matcha_monitor.py --interval 300 --keyword Wako --keyword Kinrin --keywo
 | `--dry-run` | 不發 LINE，只印出會發的內容 |
 | `--broadcast` | 群發給**所有加入官方帳號的好友**（不需要 `LINE_TO`），見下方說明 |
 | `--country TW` | 同時檢查「Calculate Shipping & Handling Fee」選單裡有沒有這個國家（預設 TW = 台灣）；`--country ""` 關閉 |
+| `--notify-without-shipping` | 台灣不開放時也照樣發到貨通知 |
 | `--quiet-first-run` | 第一次執行時不通知「本來就有貨」的品項 |
 | `--state` | 記錄上次庫存狀態的檔案（預設 `matcha_state.json`） |
 
@@ -80,9 +81,29 @@ python3 matcha_monitor.py --interval 300 --keyword Wako --keyword Kinrin --keywo
 丸久小山園會不定期開關可寄送的國家，台灣有時不在「Calculate Shipping & Handling Fee」的國家選單裡。
 程式每輪會順便檢查（不會多發請求），畫面會顯示 `🚚 寄送 TW：✅ 目前可以寄送 / ❌ 目前不開放`：
 
-- 台灣從「不開放」變成「可以寄送」時，會發一則 LINE 通知。
-- 到貨通知裡也會附上目前能不能寄台灣。
+- **只在可以寄送台灣時才發 LINE**：
+  - 台灣開放中、有規格到貨 → 發到貨通知。
+  - 有規格到貨、但台灣不開放 → 不發，等台灣開放。
+  - 台灣從「不開放」變成「可以寄送」，而且有商品有貨 → 發通知，列出目前所有有貨的規格。
+  - 台灣開放、但沒有商品有貨 → 不發。
+  - 讀不到國家選單時（例如網站改版）→ 照常發到貨通知，並註明「無法確認」，避免漏掉。
+- 想恢復「不管能不能寄都通知」，執行時加上 `--notify-without-shipping`。
 - 這個選單只有登入後才看得到，所以一樣需要 `MARUKYU_COOKIE`。
+
+### 中文商品名稱
+
+推播時會在英文名稱前加上中文名稱，例如「和光 Wako 20g can」。
+對照表在 `matcha_monitor.py` 的 `CHINESE_NAMES`，可以自行新增：
+
+```python
+CHINESE_NAMES = {
+    "unkaku": "雲鶴",
+    "wako": "和光",
+    "yugen": "又玄",
+    "isuzu": "五十嵐",
+    "aoarashi": "青嵐",
+}
+```
 
 ### 讓朋友也收到通知（群發）
 
