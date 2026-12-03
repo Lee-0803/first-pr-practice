@@ -233,7 +233,7 @@ class ProductPageTests(unittest.TestCase):
 class ChineseNameTests(unittest.TestCase):
     def test_label_includes_chinese_name(self):
         for en, zh in [("Unkaku", "雲鶴"), ("Wako", "和光"), ("Yugen", "又玄"),
-                       ("Isuzu", "五十嵐"), ("Aoarashi", "青嵐")]:
+                       ("Isuzu", "五十鈴"), ("Aoarashi", "青嵐")]:
             v = mm.Variation(en, "u", "s", "20g can", mm.IN_STOCK)
             self.assertEqual(v.label, f"{zh} {en} 20g can")
 

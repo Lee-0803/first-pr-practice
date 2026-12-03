@@ -100,7 +100,7 @@ CHINESE_NAMES = {
     "unkaku": "雲鶴",
     "wako": "和光",
     "yugen": "又玄",
-    "isuzu": "五十嵐",
+    "isuzu": "五十鈴",
     "aoarashi": "青嵐",
 }
 ```
